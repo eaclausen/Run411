@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Run411</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="landing view active" id="loginView">
+        <div class="hero-media" aria-hidden="true">
+          <img src="assets/route-map.png" alt="" />
+        </div>
+        <div class="login-panel">
+          <p class="eyebrow">Campus route journal</p>
+          <h1>Run411</h1>
+          <p class="lead">Log how a run felt, keep route notes private, and plan around light and weather before heading out.</p>
+          <form id="loginForm" class="login-form">
+            <label>
+              Name
+              <input id="nameInput" type="text" autocomplete="name" placeholder="Maya" required />
+            </label>
+            <label>
+              College email
+              <input id="emailInput" type="email" autocomplete="email" placeholder="maya@university.edu" required />
+            </label>
+            <button class="primary-btn" type="submit">Log in</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="view dashboard" id="dashboardView">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">Welcome back</p>
+            <h2 id="welcomeName">Your routes</h2>
+          </div>
+          <button class="text-btn" id="logoutBtn" type="button">Log out</button>
+        </header>
+        <div class="action-grid">
+          <button class="action-card add" id="addRunBtn" type="button">
+            <span>Add a Run</span>
+            <small>Upload a route screenshot and rate how it felt.</small>
+          </button>
+          <button class="action-card plan" id="planRunBtn" type="button">
+            <span>Plan a Run</span>
+            <small>Check weather, sunset, and twilight timing.</small>
+          </button>
+        </div>
+        <section class="reports-section">
+          <div class="section-heading">
+            <h3>Saved Reports</h3>
+            <span id="reportCount">0 routes</span>
+          </div>
+          <div class="reports-list" id="reportsList"></div>
+        </section>
+      </section>
+
+      <section class="view flow" id="addRunView">
+        <header class="topbar compact">
+          <button class="icon-btn" data-back type="button" aria-label="Back to routes">&larr;</button>
+          <div>
+            <p class="eyebrow">Route reflection</p>
+            <h2>Add a Run</h2>
+          </div>
+        </header>
+        <form id="runForm" class="run-form">
+          <section class="upload-band">
+            <label class="upload-drop">
+              <input id="routePhoto" type="file" accept="image/*" />
+              <span>Upload route screenshot</span>
+              <small>Choose an image from your photo library.</small>
+            </label>
+            <div class="preview-frame">
+              <img id="routePreview" src="assets/route-map.png" alt="Route preview" />
+            </div>
+            <label class="run-name">
+              Run name
+              <input id="runName" type="text" placeholder="Lake loop after class" required />
+            </label>
+          </section>
+
+          <section class="questions" id="questionsBlock">
+            <div class="question-row">
+              <div>
+                <h3>How safe did you feel?</h3>
+                <p>1 is the worst, 10 is the best.</p>
+              </div>
+              <output id="safeValue">6</output>
+              <input type="range" min="1" max="10" value="6" name="safe" data-output="safeValue" />
+            </div>
+
+            <div class="question-row">
+              <div>
+                <h3>What time of day did you run?</h3>
+                <p>Select the closest match.</p>
+              </div>
+              <select id="timeSelect" name="time" required>
+                <option value="early morning">early morning</option>
+                <option value="morning">morning</option>
+                <option value="afternoon" selected>afternoon</option>
+                <option value="late afternoon">late afternoon</option>
+                <option value="evening">evening</option>
+                <option value="night">night</option>
+              </select>
+            </div>
+
+            <div class="question-row conditional hidden" id="lightingQuestion">
+              <div>
+                <h3>How well lit was the path?</h3>
+                <p>1 is unlit, 10 is brightly lit.</p>
+              </div>
+              <output id="lightValue">5</output>
+              <input type="range" min="1" max="10" value="5" name="lighting" data-output="lightValue" />
+            </div>
+
+            <div class="question-row">
+              <div>
+                <h3>Was there a lot of pedestrian traffic?</h3>
+                <p><span>1 none</span><span>10 everyone was out enjoying the day!</span></p>
+              </div>
+              <output id="pedValue">5</output>
+              <input type="range" min="1" max="10" value="5" name="pedestrians" data-output="pedValue" />
+            </div>
+
+            <div class="question-row">
+              <div>
+                <h3>Was there a lot of street traffic?</h3>
+                <p><span>1 none</span><span>10 so much</span></p>
+              </div>
+              <output id="streetValue">4</output>
+              <input type="range" min="1" max="10" value="4" name="street" data-output="streetValue" />
+            </div>
+
+            <div class="question-row">
+              <div>
+                <h3>Rate the sidewalk conditions</h3>
+                <p>Consider uneven pavement, road distance, and room to pass.</p>
+              </div>
+              <output id="sidewalkValue">6</output>
+              <input type="range" min="1" max="10" value="6" name="sidewalk" data-output="sidewalkValue" />
+            </div>
+
+            <label class="notes-box">
+              Other thoughts and notes
+              <textarea id="notes" rows="5" placeholder="Anything you want future-you to remember about this route."></textarea>
+            </label>
+          </section>
+
+          <button class="primary-btn finish-btn" type="submit">Finish</button>
+        </form>
+
+        <section class="summary-panel hidden" id="summaryPanel">
+          <div>
+            <p class="eyebrow">Route report</p>
+            <h2 id="summaryTitle">Run summary</h2>
+            <p id="summaryText"></p>
+          </div>
+          <div class="score-ring">
+            <span id="summaryScore">0</span>
+            <small>Safety score</small>
+          </div>
+          <button class="primary-btn" id="saveReportBtn" type="button">Save report to profile</button>
+        </section>
+      </section>
+
+      <section class="view flow" id="planRunView">
+        <header class="topbar compact">
+          <button class="icon-btn" data-back type="button" aria-label="Back to routes">&larr;</button>
+          <div>
+            <p class="eyebrow">Before you go</p>
+            <h2>Plan a Run</h2>
+          </div>
+        </header>
+
+        <section class="weather-layout">
+          <p class="plan-message" id="planMessage">You've got this.</p>
+          <div class="weather-panel">
+            <div class="section-heading">
+              <h3>Current Conditions</h3>
+              <button class="text-btn" id="refreshWeatherBtn" type="button">Refresh</button>
+            </div>
+            <form id="locationForm" class="location-form">
+              <input id="locationInput" type="text" placeholder="Search a campus or city" />
+              <button type="submit">Search</button>
+            </form>
+            <p class="weather-status" id="weatherStatus">Loading local weather...</p>
+            <div class="weather-grid" id="weatherGrid">
+              <article><span id="tempValue">--</span><small>Temperature</small></article>
+              <article><span id="cloudValue">--</span><small>Cloud cover</small></article>
+              <article><span id="rainValue">--</span><small>Chance of rain</small></article>
+              <article><span id="sunsetValue">--</span><small>Sunset</small></article>
+            </div>
+
+            <div class="twilight-strip">
+              <div class="twilight-topline">
+                <h3>Twilight Times</h3>
+                <div class="period-toggle" role="group" aria-label="Choose twilight time period">
+                  <button class="active" id="amToggle" type="button" data-period="AM">AM</button>
+                  <button id="pmToggle" type="button" data-period="PM">PM</button>
+                </div>
+              </div>
+              <div class="twilight-time-grid">
+                <article><span id="civilValue">--</span><small>Civil twilight</small></article>
+                <article><span id="nauticalValue">--</span><small>Nautical twilight</small></article>
+                <article><span id="astronomicalValue">--</span><small>Astronomical twilight</small></article>
+              </div>
+              <button class="twilight-guide-btn" id="twilightToggleBtn" type="button" aria-expanded="false">Twilight Guide</button>
+            </div>
+
+            <div class="twilight-definitions hidden" id="twilightDefinitions">
+              <div class="twilight-row">
+                <strong>Civil twilight</strong>
+                <p>The sun is just below the horizon. Most outdoor details are still visible, but shaded paths and tree-lined streets can start feeling dim.</p>
+              </div>
+              <div class="twilight-row">
+                <strong>Nautical twilight</strong>
+                <p>The sky has a deeper blue cast and unlit routes can feel noticeably dark. Streetlights and populated areas matter more.</p>
+              </div>
+              <div class="twilight-row">
+                <strong>Astronomical twilight</strong>
+                <p>The remaining sunlight is faint. Treat it like nighttime for route choice, visibility, and sharing your plan.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="suggestions-panel">
+          <div class="section-heading">
+            <h3>Suggested Saved Routes</h3>
+            <span id="suggestionTime">Matching now</span>
+          </div>
+          <div class="reports-list" id="routeSuggestions"></div>
+        </section>
+      </section>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>
