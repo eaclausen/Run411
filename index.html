@@ -4,7 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Run411</title>
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="assets/vendor/leaflet.css" />
+    <link rel="stylesheet" href="styles.css?v=20261130-colors" />
   </head>
   <body>
     <main class="app-shell">
@@ -48,6 +49,21 @@
             <small>Check weather, sunset, and twilight timing.</small>
           </button>
         </div>
+        <section class="map-panel" aria-labelledby="mapPanelTitle">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Private route layer</p>
+              <h3 id="mapPanelTitle">Your Recorded Routes</h3>
+            </div>
+            <div class="map-legend" aria-label="Route score color legend">
+              <span><i class="legend-swatch strong"></i>Strong comfort</span>
+              <span><i class="legend-swatch mixed"></i>Medium comfort</span>
+              <span><i class="legend-swatch caution"></i>Caution</span>
+            </div>
+          </div>
+          <div id="personalMap" class="route-map" aria-label="Map of your saved routes"></div>
+          <p class="map-status" id="personalMapStatus">Draw and save a route to see it here.</p>
+        </section>
         <section class="reports-section">
           <div class="section-heading">
             <h3>Saved Reports</h3>
@@ -66,19 +82,43 @@
           </div>
         </header>
         <form id="runForm" class="run-form">
-          <section class="upload-band">
-            <label class="upload-drop">
-              <input id="routePhoto" type="file" accept="image/*" />
-              <span>Upload route screenshot</span>
-              <small>Choose an image from your photo library.</small>
-            </label>
-            <div class="preview-frame">
-              <img id="routePreview" src="assets/route-map.png" alt="Route preview" />
+          <section class="run-details">
+            <div>
+              <p class="eyebrow">Route details</p>
+              <h3>Name your run, then draw it below.</h3>
             </div>
             <label class="run-name">
               Run name
               <input id="runName" type="text" placeholder="Lake loop after class" required />
             </label>
+          </section>
+
+          <section class="route-builder" aria-labelledby="routeBuilderTitle">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Map your run</p>
+                <h3 id="routeBuilderTitle">Draw the Route</h3>
+              </div>
+              <div class="map-actions">
+                <button class="map-action-btn" id="undoRoutePointBtn" type="button">Undo point</button>
+                <button class="map-action-btn" id="clearRouteBtn" type="button">Clear route</button>
+                <button class="map-action-btn hazard-add-btn" id="addHazardBtn" type="button">Add warning</button>
+              </div>
+            </div>
+            <div id="routeBuilderMap" class="route-map route-builder-map" aria-label="Click the map to draw your running route"></div>
+            <p class="map-status" id="routeBuilderStatus">Click the map to add points along the route you ran.</p>
+            <div class="hazard-editor hidden" id="hazardEditor">
+              <label for="hazardTypeSelect">
+                Warning type
+                <select id="hazardTypeSelect">
+                  <option value="poor-lighting">Poor lighting</option>
+                  <option value="poor-path">Poor path conditions</option>
+                  <option value="no-sidewalk">No sidewalk</option>
+                  <option value="safety-incident">Safety incident</option>
+                </select>
+              </label>
+              <button class="map-action-btn" id="removeHazardBtn" type="button">Remove warning</button>
+            </div>
           </section>
 
           <section class="questions" id="questionsBlock">
@@ -236,6 +276,7 @@
       </section>
     </main>
 
-    <script src="app.js"></script>
+    <script src="assets/vendor/leaflet.js"></script>
+    <script src="app.js?v=20261130-colors"></script>
   </body>
 </html>

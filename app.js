@@ -27,11 +27,27 @@ const motivationalMessages = [
 const darkTwilightMessage =
   "it's getting dark! consider running on a treadmill, taking the night off, or making sure you're on a well-lit, comfy path";
 
-let routeImage = "assets/route-map.png";
 let pendingReport = null;
 let lastLocation = null;
 let selectedTwilightPeriod = "AM";
 let twilightRanges = null;
+let routeBuilderMap = null;
+let routeBuilderLine = null;
+let routePoints = [];
+let routeHazards = [];
+let activeHazardId = null;
+let routeHazardMarkers = new Map();
+let personalMap = null;
+let personalRouteLayer = null;
+let editingReportId = null;
+
+const defaultMapCenter = [38.9717, -95.2353];
+const hazardDetails = {
+  "poor-lighting": { label: "Poor lighting", symbol: "◐" },
+  "poor-path": { label: "Poor path conditions", symbol: "⌁" },
+  "no-sidewalk": { label: "No sidewalk", symbol: "⊘" },
+  "safety-incident": { label: "Safety incident", symbol: "!" },
+};
 
 const showView = (name) => {
   Object.values(views).forEach((view) => view.classList.remove("active"));
@@ -52,6 +68,283 @@ const saveLocation = (location) => {
   const email = getUser()?.email;
   if (!email || !location) return;
   localStorage.setItem(storageKeys.locations, JSON.stringify({ ...getSavedLocations(), [email]: location }));
+};
+
+const routeColor = (score) => {
+  if (score >= 8) return "#2f8f4e";
+  if (score >= 6) return "#f5c542";
+  return "#d94b43";
+};
+
+const routeRating = (score) => {
+  if (score >= 8) return "Strong comfort";
+  if (score >= 6) return "Medium comfort";
+  return "Caution";
+};
+
+const routeThumbnail = (points = [], hazards = []) => {
+  const validPoints = points.filter((point) => Array.isArray(point) && Number.isFinite(Number(point[0])) && Number.isFinite(Number(point[1])));
+  const width = 184;
+  const height = 112;
+  const padding = 16;
+
+  if (validPoints.length < 2) {
+    const empty = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#fffdf0"/><path d="M18 84C58 52 83 70 113 38S155 45 168 22" fill="none" stroke="#d9b195" stroke-width="7" stroke-linecap="round"/></svg>`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(empty)}`;
+  }
+
+  const latitudes = validPoints.map(([latitude]) => Number(latitude));
+  const longitudes = validPoints.map(([, longitude]) => Number(longitude));
+  const minLat = Math.min(...latitudes);
+  const maxLat = Math.max(...latitudes);
+  const minLng = Math.min(...longitudes);
+  const maxLng = Math.max(...longitudes);
+  const scale = Math.min((width - padding * 2) / Math.max(maxLng - minLng, 0.0001), (height - padding * 2) / Math.max(maxLat - minLat, 0.0001));
+  const offsetX = (width - (maxLng - minLng) * scale) / 2;
+  const offsetY = (height - (maxLat - minLat) * scale) / 2;
+  const project = ([latitude, longitude]) => [offsetX + (Number(longitude) - minLng) * scale, height - offsetY - (Number(latitude) - minLat) * scale];
+  const path = validPoints.map((point, index) => {
+    const [x, y] = project(point);
+    return `${index ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`;
+  }).join(" ");
+  const markerColors = { "poor-lighting": "#4a2018", "poor-path": "#ff62bb", "no-sidewalk": "#d77731", "safety-incident": "#dc534c" };
+  const markers = hazards.filter((hazard) => Number.isFinite(Number(hazard.latitude)) && Number.isFinite(Number(hazard.longitude))).map((hazard) => {
+    const [x, y] = project([hazard.latitude, hazard.longitude]);
+    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="6" fill="${markerColors[hazard.type] || "#4a2018"}" stroke="#fffdf0" stroke-width="2"/>`;
+  }).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#fffdf0"/><path d="${path}" fill="none" stroke="#ffca95" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><path d="${path}" fill="none" stroke="#4a2018" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>${markers}</svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+};
+
+const mapTileLayer = () =>
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: "&copy; OpenStreetMap contributors",
+  });
+
+const setMapStatus = (id, message) => {
+  const status = document.querySelector(id);
+  if (status) status.textContent = message;
+};
+
+const hazardIcon = (type, active = false) => {
+  const details = hazardDetails[type] || hazardDetails["poor-lighting"];
+  return L.divIcon({
+    className: "hazard-icon-wrapper",
+    html: `<span class="hazard-pin hazard-${type}${active ? " active" : ""}" aria-label="${details.label}">${details.symbol}</span>`,
+    iconSize: [38, 38],
+    iconAnchor: [19, 19],
+  });
+};
+
+const snapToRoute = (latlng) => {
+  if (!routeBuilderMap || routePoints.length < 2) return latlng;
+
+  const target = routeBuilderMap.latLngToLayerPoint(latlng);
+  let closest = null;
+  let closestDistance = Infinity;
+
+  for (let index = 0; index < routePoints.length - 1; index += 1) {
+    const start = routeBuilderMap.latLngToLayerPoint(routePoints[index]);
+    const end = routeBuilderMap.latLngToLayerPoint(routePoints[index + 1]);
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const segmentLength = dx * dx + dy * dy;
+    const ratio = segmentLength ? Math.max(0, Math.min(1, ((target.x - start.x) * dx + (target.y - start.y) * dy) / segmentLength)) : 0;
+    const point = L.point(start.x + ratio * dx, start.y + ratio * dy);
+    const distance = point.distanceTo(target);
+
+    if (distance < closestDistance) {
+      closest = point;
+      closestDistance = distance;
+    }
+  }
+
+  return closest ? routeBuilderMap.layerPointToLatLng(closest) : latlng;
+};
+
+const updateHazardEditor = () => {
+  const editor = document.querySelector("#hazardEditor");
+  const activeHazard = routeHazards.find((hazard) => hazard.id === activeHazardId);
+  editor.classList.toggle("hidden", !activeHazard);
+  if (activeHazard) document.querySelector("#hazardTypeSelect").value = activeHazard.type;
+};
+
+const removeRouteHazardMarkers = () => {
+  routeHazardMarkers.forEach((marker) => routeBuilderMap?.removeLayer(marker));
+  routeHazardMarkers.clear();
+};
+
+const renderRouteHazards = () => {
+  if (!routeBuilderMap || !window.L) return;
+  removeRouteHazardMarkers();
+
+  routeHazards.forEach((hazard) => {
+    const marker = L.marker([hazard.latitude, hazard.longitude], {
+      draggable: true,
+      icon: hazardIcon(hazard.type, hazard.id === activeHazardId),
+      title: hazardDetails[hazard.type].label,
+    }).addTo(routeBuilderMap);
+
+    marker.on("click", () => {
+      activeHazardId = hazard.id;
+      renderRouteHazards();
+      updateHazardEditor();
+    });
+
+    marker.on("dragend", () => {
+      const snappedPoint = snapToRoute(marker.getLatLng());
+      const currentHazard = routeHazards.find((item) => item.id === hazard.id);
+      if (currentHazard) {
+        currentHazard.latitude = snappedPoint.lat;
+        currentHazard.longitude = snappedPoint.lng;
+      }
+      activeHazardId = hazard.id;
+      renderRouteHazards();
+      updateHazardEditor();
+    });
+
+    routeHazardMarkers.set(hazard.id, marker);
+  });
+
+  updateHazardEditor();
+};
+
+const addRouteHazard = () => {
+  if (routePoints.length < 2 || !routeBuilderMap) {
+    setMapStatus("#routeBuilderStatus", "Draw at least two route points before adding a warning.");
+    return;
+  }
+
+  const middleIndex = Math.floor((routePoints.length - 1) / 2);
+  const start = routePoints[middleIndex];
+  const end = routePoints[middleIndex + 1];
+  const hazard = {
+    id: crypto.randomUUID(),
+    type: "poor-lighting",
+    latitude: (start[0] + end[0]) / 2,
+    longitude: (start[1] + end[1]) / 2,
+  };
+
+  routeHazards.push(hazard);
+  activeHazardId = hazard.id;
+  renderRouteHazards();
+  setMapStatus("#routeBuilderStatus", "Drag the warning symbol to the relevant part of the route, then choose its warning type.");
+};
+
+const removeActiveRouteHazard = () => {
+  routeHazards = routeHazards.filter((hazard) => hazard.id !== activeHazardId);
+  activeHazardId = routeHazards.at(-1)?.id || null;
+  renderRouteHazards();
+};
+
+const updateRouteBuilderLine = () => {
+  if (!routeBuilderMap || !window.L) return;
+  if (routeBuilderLine) routeBuilderMap.removeLayer(routeBuilderLine);
+
+  if (routePoints.length >= 2) {
+    routeBuilderLine = L.polyline(routePoints, { color: "#4a2018", weight: 6, opacity: 0.88 }).addTo(routeBuilderMap);
+  } else if (routePoints.length === 1) {
+    routeBuilderLine = L.circleMarker(routePoints[0], { color: "#4a2018", fillColor: "#ffca95", fillOpacity: 1, radius: 7 }).addTo(routeBuilderMap);
+  } else {
+    routeBuilderLine = null;
+    routeHazards = [];
+    activeHazardId = null;
+  }
+
+  const pointLabel = routePoints.length === 1 ? "point" : "points";
+  setMapStatus(
+    "#routeBuilderStatus",
+    routePoints.length ? `${routePoints.length} ${pointLabel} marked. Keep clicking to trace the route.` : "Click the map to add points along the route you ran.",
+  );
+  renderRouteHazards();
+};
+
+const centerRouteBuilderOnSavedLocation = async () => {
+  const savedLocation = getSavedLocation();
+  if (!savedLocation || !routeBuilderMap) return;
+
+  try {
+    const params = new URLSearchParams({ name: savedLocation.split(",")[0], count: "1", language: "en", format: "json" });
+    const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${params.toString()}`);
+    const data = await response.json();
+    const place = data.results?.[0];
+    if (place) routeBuilderMap.setView([place.latitude, place.longitude], 13);
+  } catch {
+    // The default map center remains available when location search is unavailable.
+  }
+};
+
+const initializeRouteBuilderMap = () => {
+  if (!window.L) {
+    setMapStatus("#routeBuilderStatus", "The route map could not initialize. Refresh the page and try again.");
+    return;
+  }
+
+  if (!routeBuilderMap) {
+    routeBuilderMap = L.map("routeBuilderMap", { zoomControl: true }).setView(defaultMapCenter, 12);
+    mapTileLayer().addTo(routeBuilderMap);
+    routeBuilderMap.on("click", (event) => {
+      routePoints.push([event.latlng.lat, event.latlng.lng]);
+      updateRouteBuilderLine();
+    });
+    centerRouteBuilderOnSavedLocation();
+  }
+
+  updateRouteBuilderLine();
+  setTimeout(() => routeBuilderMap.invalidateSize(), 0);
+};
+
+const resetRouteBuilder = () => {
+  routePoints = [];
+  routeHazards = [];
+  activeHazardId = null;
+  updateRouteBuilderLine();
+};
+
+const renderPersonalMap = () => {
+  const user = getUser();
+  const savedRoutes = getReports().filter(
+    (report) => report.email === user?.email && Array.isArray(report.routePoints) && report.routePoints.length >= 2,
+  );
+
+  if (!window.L) {
+    setMapStatus("#personalMapStatus", "The route map could not initialize. Refresh the page and try again.");
+    return;
+  }
+
+  if (!personalMap) {
+    personalMap = L.map("personalMap", { zoomControl: true }).setView(defaultMapCenter, 12);
+    mapTileLayer().addTo(personalMap);
+  }
+
+  if (personalRouteLayer) personalMap.removeLayer(personalRouteLayer);
+  personalRouteLayer = L.featureGroup().addTo(personalMap);
+
+  if (!savedRoutes.length) {
+    setMapStatus("#personalMapStatus", "Draw and save a route to see its comfort color here.");
+    setTimeout(() => personalMap.invalidateSize(), 0);
+    return;
+  }
+
+  savedRoutes.forEach((report) => {
+    L.polyline(report.routePoints, { color: routeColor(report.score), weight: 7, opacity: 0.88 })
+      .bindPopup(`<strong>${report.name}</strong><br>${report.score}/10 comfort score`)
+      .addTo(personalRouteLayer);
+
+    (report.hazards || []).forEach((hazard) => {
+      L.marker([hazard.latitude, hazard.longitude], {
+        icon: hazardIcon(hazard.type),
+        interactive: false,
+      })
+        .bindPopup(`<strong>${hazardDetails[hazard.type]?.label || "Route warning"}</strong><br>${report.name}`)
+        .addTo(personalRouteLayer);
+    });
+  });
+
+  personalMap.fitBounds(personalRouteLayer.getBounds(), { padding: [32, 32], maxZoom: 15 });
+  setMapStatus("#personalMapStatus", "Route colors reflect your personal comfort scores. They are private to this browser.");
+  setTimeout(() => personalMap.invalidateSize(), 0);
 };
 
 const formatDate = (date = new Date()) =>
@@ -188,15 +481,19 @@ const calculateScore = (values) => {
 
 const reportCardMarkup = (report, options = {}) => `
   <article class="report-card${options.suggestion ? " suggestion-card" : ""}">
-    <img src="${report.image}" alt="" />
+    <img class="route-thumbnail" src="${routeThumbnail(report.routePoints || [], report.hazards || [])}" alt="Drawn route preview" />
     <div>
       <h3>${report.name}</h3>
       <p>${report.date} - ${report.summary}</p>
     </div>
-    <div class="mini-score">${report.score}/10</div>
+    <div class="route-score">
+      <div class="mini-score">${report.score}/10</div>
+      <span class="route-rating" style="--route-color: ${routeColor(report.score)}">${routeRating(report.score)}</span>
+    </div>
     ${
       options.deletable
-        ? `<button class="delete-report-btn" type="button" data-delete-report="${report.id}" aria-label="Delete ${report.name}">Delete</button>`
+        ? `<button class="edit-report-btn" type="button" data-edit-report="${report.id}" aria-label="Edit ${report.name}">Edit</button>
+           <button class="delete-report-btn" type="button" data-delete-report="${report.id}" aria-label="Delete ${report.name}">Delete</button>`
         : ""
     }
   </article>
@@ -214,10 +511,12 @@ const renderReports = () => {
 
   if (!reports.length) {
     reportsList.innerHTML = `<div class="empty-state">Saved route reports will appear here after you finish a run reflection.</div>`;
+    renderPersonalMap();
     return;
   }
 
   reportsList.innerHTML = reports.map((report) => reportCardMarkup(report, { deletable: true })).join("");
+  renderPersonalMap();
 };
 
 const renderRouteSuggestions = () => {
@@ -246,14 +545,52 @@ const deleteReport = (reportId) => {
   renderRouteSuggestions();
 };
 
+const setFormRating = (name, value) => {
+  const input = document.querySelector(`[name="${name}"]`);
+  if (!input || value == null) return;
+  input.value = value;
+  updateRangeOutput(input);
+};
+
+const editReport = (reportId) => {
+  const report = getReports().find((item) => item.id === reportId && item.email === getUser()?.email);
+  if (!report) return;
+
+  resetRunForm();
+  editingReportId = report.id;
+  document.querySelector("#runName").value = report.name || "";
+  document.querySelector("#notes").value = report.notes || "";
+  document.querySelector("#timeSelect").value = report.timeOfDay || "afternoon";
+
+  const ratings = report.ratings || {};
+  setFormRating("safe", ratings.safe ?? report.score ?? 6);
+  setFormRating("lighting", ratings.lighting ?? report.score ?? 6);
+  setFormRating("pedestrians", ratings.pedestrians ?? 5);
+  setFormRating("street", ratings.street ?? 4);
+  setFormRating("sidewalk", ratings.sidewalk ?? report.score ?? 6);
+  updateLightingVisibility();
+
+  routePoints = Array.isArray(report.routePoints) ? report.routePoints.map(([latitude, longitude]) => [latitude, longitude]) : [];
+  routeHazards = Array.isArray(report.hazards) ? report.hazards.map((hazard) => ({ ...hazard })) : [];
+  activeHazardId = null;
+  document.querySelector("#saveReportBtn").textContent = "Save changes";
+  showView("add");
+  initializeRouteBuilderMap();
+
+  if (routeBuilderMap && routePoints.length >= 2) {
+    routeBuilderMap.fitBounds(L.latLngBounds(routePoints), { padding: [32, 32], maxZoom: 15 });
+  }
+};
+
 const resetRunForm = () => {
   document.querySelector("#runForm").reset();
-  routeImage = "assets/route-map.png";
   pendingReport = null;
-  document.querySelector("#routePreview").src = routeImage;
   document.querySelector("#summaryPanel").classList.add("hidden");
+  document.querySelector("#saveReportBtn").textContent = "Save report to profile";
+  editingReportId = null;
   document.querySelectorAll('input[type="range"]').forEach(updateRangeOutput);
   updateLightingVisibility();
+  resetRouteBuilder();
 };
 
 const fetchWeatherByCoords = async ({ latitude, longitude, label }) => {
@@ -443,6 +780,7 @@ document.querySelector("#logoutBtn").addEventListener("click", () => {
 document.querySelector("#addRunBtn").addEventListener("click", () => {
   resetRunForm();
   showView("add");
+  initializeRouteBuilderMap();
 });
 
 document.querySelector("#planRunBtn").addEventListener("click", () => {
@@ -454,6 +792,7 @@ document.querySelector("#planRunBtn").addEventListener("click", () => {
 
 document.querySelectorAll("[data-back]").forEach((button) => {
   button.addEventListener("click", () => {
+    resetRunForm();
     renderReports();
     showView("dashboard");
   });
@@ -467,20 +806,32 @@ document.querySelectorAll('input[type="range"]').forEach((input) => {
 document.querySelector("#timeSelect").addEventListener("change", updateLightingVisibility);
 
 document.querySelector("#reportsList").addEventListener("click", (event) => {
+  const editButton = event.target.closest("[data-edit-report]");
+  if (editButton) {
+    editReport(editButton.dataset.editReport);
+    return;
+  }
   const deleteButton = event.target.closest("[data-delete-report]");
   if (!deleteButton) return;
   deleteReport(deleteButton.dataset.deleteReport);
 });
 
-document.querySelector("#routePhoto").addEventListener("change", (event) => {
-  const file = event.target.files?.[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.addEventListener("load", () => {
-    routeImage = reader.result;
-    document.querySelector("#routePreview").src = routeImage;
-  });
-  reader.readAsDataURL(file);
+document.querySelector("#undoRoutePointBtn").addEventListener("click", () => {
+  routePoints.pop();
+  updateRouteBuilderLine();
+});
+
+document.querySelector("#clearRouteBtn").addEventListener("click", resetRouteBuilder);
+
+document.querySelector("#addHazardBtn").addEventListener("click", addRouteHazard);
+
+document.querySelector("#removeHazardBtn").addEventListener("click", removeActiveRouteHazard);
+
+document.querySelector("#hazardTypeSelect").addEventListener("change", (event) => {
+  const activeHazard = routeHazards.find((hazard) => hazard.id === activeHazardId);
+  if (!activeHazard) return;
+  activeHazard.type = event.target.value;
+  renderRouteHazards();
 });
 
 document.querySelector("#runForm").addEventListener("submit", (event) => {
@@ -502,15 +853,18 @@ document.querySelector("#runForm").addEventListener("submit", (event) => {
   const summary = buildSummarySentence(values, timeLabel, notes);
 
   pendingReport = {
-    id: crypto.randomUUID(),
+    id: editingReportId || crypto.randomUUID(),
     email: getUser()?.email,
     name: runName,
-    image: routeImage,
+    image: routeThumbnail(routePoints, routeHazards),
     score,
     summary,
     notes,
-    date: formatDate(),
+    date: getReports().find((report) => report.id === editingReportId)?.date || formatDate(),
     timeOfDay: timeLabel,
+    ratings: values,
+    routePoints: routePoints.map(([latitude, longitude]) => [latitude, longitude]),
+    hazards: routeHazards.map((hazard) => ({ ...hazard })),
   };
 
   document.querySelector("#summaryTitle").textContent = runName;
@@ -523,8 +877,13 @@ document.querySelector("#runForm").addEventListener("submit", (event) => {
 document.querySelector("#saveReportBtn").addEventListener("click", () => {
   if (!pendingReport) return;
   const reports = getReports();
-  saveReports([pendingReport, ...reports]);
+  const updatedReports = editingReportId
+    ? reports.map((report) => (report.id === editingReportId ? pendingReport : report))
+    : [pendingReport, ...reports];
+  saveReports(updatedReports);
   pendingReport = null;
+  editingReportId = null;
+  document.querySelector("#saveReportBtn").textContent = "Save report to profile";
   renderReports();
   showView("dashboard");
 });
