@@ -52,34 +52,16 @@ button {
 
 .landing {
   display: none;
-  grid-template-columns: minmax(0, 1.2fr) minmax(300px, 0.8fr);
-  gap: clamp(26px, 5vw, 70px);
-  align-items: start;
+  place-items: center;
+  text-align: center;
 }
 
 .landing.active {
   display: grid;
 }
 
-.hero-media {
-  min-height: clamp(320px, 58vw, 640px);
-  overflow: hidden;
-  border: 0;
-  border-radius: 0;
-  box-shadow: var(--shadow);
-  background: var(--panel);
-}
-
-.hero-media img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
 .login-panel {
-  max-width: 520px;
-  padding-top: 8px;
+  width: min(100%, 520px);
 }
 
 .eyebrow {
@@ -145,6 +127,7 @@ h3 {
   gap: 14px;
   margin-top: 28px;
   padding: 20px;
+  text-align: left;
 }
 
 label {
@@ -835,10 +818,6 @@ input[type="range"] {
   .run-details,
   .weather-layout {
     grid-template-columns: 1fr;
-  }
-
-  .hero-media {
-    min-height: 320px;
   }
 
   .topbar {
